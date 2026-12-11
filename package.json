@@ -1,0 +1,16 @@
+{
+  "name": "attendance-rule-engine",
+  "version": "0.1.0",
+  "description": "六层考勤规则引擎",
+  "main": "src/engine.js",
+  "bin": {
+    "attendance-rule-engine": "cli.js"
+  },
+  "scripts": {
+    "test": "node test/basic.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}
