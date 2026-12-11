@@ -127,7 +127,9 @@ function evaluateMakeup(input, state) {
 function parseShiftInstant(workDate, time) {
   const [year, month, day] = workDate.split("-").map(Number);
   const [hours, minutes] = time.split(":").map(Number);
-  return Date.UTC(year, month - 1, day, hours, minutes, 0, 0);
+  return (
+    Date.UTC(year, month - 1, day, hours, minutes, 0, 0) - 480 * 60000
+  );
 }
 
 module.exports = { evaluateMakeup };

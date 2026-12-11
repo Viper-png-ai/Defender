@@ -41,10 +41,20 @@ function nearestPoint(points, lat, lng, fallbackRadius) {
 
 function isFieldPunchExempt(policy, punch) {
   const fieldWork = policy.fieldWork || {};
+  const evidence = punch.fieldWorkEvidence;
+  const hasCustomer = Boolean(
+    evidence &&
+      typeof evidence === "object" &&
+      typeof evidence.customerId === "string" &&
+      evidence.customerId.trim() !== ""
+  );
+
+  // v0.2.0：外勤豁免必须携带客户证据，否则退回内勤坐标校验
   return (
     punch.mode === "FIELD" &&
     fieldWork.allowFieldPunch === true &&
-    fieldWork.convertFieldToInternal !== true
+    fieldWork.convertFieldToInternal !== true &&
+    hasCustomer
   );
 }
 

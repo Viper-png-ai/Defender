@@ -2,7 +2,7 @@
 
 const { evaluateGeofence } = require("./rules/geofence");
 const { evaluateShiftWindow } = require("./rules/shiftWindow");
-const { evaluatePunctuality, calculatePresence } = require("./rules/punctuality");
+const { evaluatePunctuality, calculatePresence, calculatePairedPresence } = require("./rules/punctuality");
 const { evaluateAbsence } = require("./rules/absence");
 const { evaluateFlex } = require("./rules/flex");
 const { evaluateMakeup } = require("./rules/makeup");
@@ -15,6 +15,8 @@ function evaluateShift(input) {
     earlyLeaveMinutes: 0,
     presenceMinutes: 0,
     effectiveWorkMinutes: 0,
+    spanMinutes: 0,
+    makeupForgedMinutes: 0,
     isLate: false,
     isEarlyLeave: false,
     isAbsent: false,
@@ -68,26 +70,62 @@ function evaluateShift(input) {
   output.makeup = makeup.makeup;
   output.steps.push(makeup.step);
 
+  // v0.2.0：在岗时长改为打卡配对累加，首末跨度只保留为审计字段 spanMinutes
+  const baseEvents = shiftWindow.validPunches.map((p) => ({
+    type: p.type,
+    time: p.time
+  }));
+  const pairedBase = calculatePairedPresence(baseEvents).pairedMinutes;
+
+  let pairedMinutes = pairedBase;
   if (makeup.makeup.applied) {
-    const presence = calculatePresence(
-      makeup.effectiveIn,
-      makeup.effectiveOut,
-      input.shift.breakMinutes
-    );
-    output.presenceMinutes = presence.presenceMinutes;
-    output.effectiveWorkMinutes = presence.effectiveWorkMinutes;
+    const events = baseEvents.slice();
+    if (makeup.effectiveIn !== punctuality.effectiveIn) {
+      events.push({ type: "IN", time: makeup.effectiveIn, source: "MAKEUP" });
+    }
+    if (makeup.effectiveOut !== punctuality.effectiveOut) {
+      events.push({ type: "OUT", time: makeup.effectiveOut, source: "MAKEUP" });
+    }
+    const pairedAfter = calculatePairedPresence(events).pairedMinutes;
+    // 仅记录：补卡端点贡献了多少分钟，供审计；不改变判定
+    output.makeupForgedMinutes = Math.max(0, Math.round(pairedAfter - pairedBase));
+    pairedMinutes = pairedAfter;
+  }
+
+  output.spanMinutes = Math.round(output.presenceMinutes);
+  output.presenceMinutes = Math.round(pairedMinutes);
+  output.effectiveWorkMinutes = Math.max(
+    0,
+    output.presenceMinutes - input.shift.breakMinutes
+  );
+
+  // v0.2.0 在岗闸门：配对在岗不足应有时长一半，直接判异常
+  const requiredPresence =
+    (shiftDurationMinutes(input.shift.start, input.shift.end) -
+      input.shift.breakMinutes) *
+    0.5;
+  const insufficient = output.presenceMinutes < requiredPresence;
+  if (insufficient) {
+    output.flags.push("INSUFFICIENT_PRESENCE");
   }
 
   output.status = determineStatus({
     isAbsent: output.isAbsent,
     noLocationValidPunch:
       input.punches.length > 0 && geofence.validPunches.length === 0,
+    insufficient,
     missing: output.missing,
     isLate: output.isLate,
     isEarlyLeave: output.isEarlyLeave
   });
 
   return output;
+}
+
+function shiftDurationMinutes(start, end) {
+  const [startHour, startMinute] = start.split(":").map(Number);
+  const [endHour, endMinute] = end.split(":").map(Number);
+  return endHour * 60 + endMinute - (startHour * 60 + startMinute);
 }
 
 function determineStatus(state) {
@@ -99,6 +137,9 @@ function determineStatus(state) {
   }
   if (state.missing.in || state.missing.out) {
     return "MISSING_PUNCH";
+  }
+  if (state.insufficient) {
+    return "INSUFFICIENT_PRESENCE";
   }
   if (state.isLate) {
     return "LATE";
