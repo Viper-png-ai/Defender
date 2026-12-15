@@ -62,3 +62,41 @@ fieldWork: {
 - Attacker v0.3.0 对抗：7/7 BLOCKED，突破 0
 - 严格遵守字段名与状态枚举，不自造字段
 - 合法场景不误伤：合法外勤 NORMAL、合法 12 小时加班 NORMAL
+
+
+## v0.4.0 相对 v0.3.0 的语义变更
+
+### 新增规则层 L1B_PAIRING（配对一致性）
+
+位于 L1 之后、L2 之前。依赖 L1 为每个有效打卡写入的 `matchedPointId` 与 `matchedPointCoord`。
+
+- 同点配对：IN→OUT 两端 `matchedPointId` 必须一致；`FIELD` 视为通配；分属不同具体点判 `CROSS_SITE_PAIR`。
+- 移动可行性：按时间排序后，相邻打卡间 `距离 / 时间差 > MAX_TRAVEL_SPEED_MPS (250)` 判 `IMPLAUSIBLE_TRAVEL`。
+- 任一异常 → 状态 `PAIRING_ANOMALY`，输出 `pairingAnomalies` 明细数组与 flag。
+
+### L4 旷工改为硬规则
+
+- `isAbsent` 只依据 `rawLateMinutes` / `rawEarlyLeaveMinutes > absentAfterMinutes`，**不再读取 `flex.isLate`**。
+- L5 弹性增加前置条件：达到旷工阈值的迟到/早退不参与抵消。容忍区内的弹性不受影响。
+
+### L6 补卡可信来源
+
+- 弃用打卡方自报的 `makeupRequests[].approved` 与 `context.makeupUsedThisMonth`。
+- 新增服务端台账 `context.serverMakeup = { usedThisMonth: number, approved: string[] }`。
+- 缺台账 → fail-closed（reason `UNTRUSTED_MAKEUP_CONTEXT`）；次数超限 → `MONTHLY_LIMIT_REACHED`。
+
+### 输出与状态枚举
+
+- 新增 `pairingAnomalies`；新增状态 `PAIRING_ANOMALY`。
+- 状态优先级：`ABSENT > OUT_OF_RANGE > PAIRING_ANOMALY > MISSING_PUNCH > INSUFFICIENT_PRESENCE > EXCESSIVE_PRESENCE > LATE > EARLY_LEAVE > NORMAL`。
+- `steps` 数量 6 → 7。
+
+### 技术约束（不变）
+
+Node.js 18+，CommonJS，零第三方依赖，全同步纯函数，中文注释，不引入新字段以外的自定义输出。
+
+### 验收
+
+- `node test/basic.test.js`：18 例全过。
+- Attacker v0.4.0 对抗：10/10 BLOCKED，突破 0；旧 7 场景无回归。
+- 合法场景不误伤：早期弹性、合法外勤、合法 12h 加班、服务端批准的合法补卡。

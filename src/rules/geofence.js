@@ -28,6 +28,9 @@ function nearestPoint(points, lat, lng, fallbackRadius) {
     if (!nearest || distanceMeters < nearest.distanceMeters) {
       nearest = {
         distanceMeters,
+        pointId: point.id === undefined ? null : point.id,
+        pointLat: point.lat,
+        pointLng: point.lng,
         radiusMeters:
           point.radiusMeters === undefined
             ? fallbackRadius
@@ -99,12 +102,14 @@ function evaluateGeofence(input) {
 
   for (const punch of input.punches) {
     if (isFieldPunchExempt(policy, punch)) {
-      validPunches.push(punch);
+      validPunches.push({ ...punch, matchedPointId: "FIELD" });
       continue;
     }
 
     let distanceMeters;
     let radiusMeters;
+    let matchedPointId;
+    let matchedPointCoord = null;
 
     if (points.length > 0) {
       const nearest = nearestPoint(
@@ -115,6 +120,8 @@ function evaluateGeofence(input) {
       );
       distanceMeters = nearest.distanceMeters;
       radiusMeters = nearest.radiusMeters;
+      matchedPointId = nearest.pointId;
+      matchedPointCoord = { lat: nearest.pointLat, lng: nearest.pointLng };
     } else {
       distanceMeters = haversineMeters(
         punch.lat,
@@ -123,12 +130,20 @@ function evaluateGeofence(input) {
         geofence.center.lng
       );
       radiusMeters = geofence.radiusMeters;
+      matchedPointId = null;
+      matchedPointCoord = { lat: geofence.center.lat, lng: geofence.center.lng };
     }
 
     if (distanceMeters > radiusMeters) {
       outOfRangePunches.push(punch);
     } else {
-      validPunches.push(punch);
+      // v0.4.0：保留打卡归属的考勤点与点坐标，供后续配对一致性校验。
+      validPunches.push({
+        ...punch,
+        matchedPointId,
+        matchedPointCoord,
+        distanceMeters
+      });
     }
   }
 
