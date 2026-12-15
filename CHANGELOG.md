@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.4.0] — 2026-12-15
+
+ hardening release：封堵 Attacker v0.4.0 新增的 3 个穿透场景，**10/10 攻击被拦截（含旧 7 场景回归），裁决 DEFENDER WINS**。延续 v0.3.0 的原则：泛化规则加固，不针对单个样本硬编码。本轮主题是「把不可信的自证字段与硬规则边界补齐」。
+
+### 修补内容
+
+1. **旷工是硬规则，弹性不得洗白**（修复 B-001）
+   - `absence.js` 的旷工判定改用**原始迟到/早退分钟数**（`rawLateMinutes` / `rawEarlyLeaveMinutes`），不再依赖 `flex.isLate`。原实现中「晚到晚走」弹性把严重迟到抵消成 `isLate=false`，连带把「迟到超阈值直接记旷工」这条硬规则一起绕过。
+   - `flex.js` 增加 `!lateBeyondAbsence` / `!earlyBeyondAbsence` 前置条件：达到旷工阈值的迟到/早退一律不进入弹性抵消。容忍区内的正常弹性（早到早走、晚到晚走）不受影响。
+
+2. **配对一致性校验**（修复 B-002）
+   - 新增规则模块 `pairing.js`（L1B），geofence 为每个有效打卡记录 `matchedPointId` 与归属点坐标。
+   - 校验两项：① 同一配对的 IN/OUT 必须归属同一考勤点（FIELD 视为通配）；② 相邻打卡的隐含移动速度不得超过物理上界（`MAX_TRAVEL_SPEED_MPS = 250`，约民航量级）。异常判 `PAIRING_ANOMALY`，输出 `CROSS_SITE_PAIR` / `IMPLAUSIBLE_TRAVEL` flag 与明细。
+   - 修复「IN 在 P1、OUT 在 9.5km 外 P2，两点各自过围栏却拼出满勤」的缺口。
+
+3. **补卡改用服务端可信台账**（修复 B-003）
+   - `makeup.js` 不再采信打卡方自报的 `request.approved` 与 `context.makeupUsedThisMonth`。新增 `context.serverMakeup = { usedThisMonth, approved: [...] }` 作为服务端权威来源。
+   - 缺少服务端台账时 **fail-closed**，reason = `UNTRUSTED_MAKEUP_CONTEXT`。白名单次数与批准均由服务端下发，打卡方无法自证放行。
+   - 合法补卡（服务端已批准且次数未超）仍正常应用，未误伤。
+
+### 输出变更
+
+- 新增输出字段 `pairingAnomalies`（配对异常明细数组）。
+- 状态枚举新增 `PAIRING_ANOMALY`；优先级：`ABSENT > OUT_OF_RANGE > PAIRING_ANOMALY > MISSING_PUNCH > INSUFFICIENT_PRESENCE > EXCESSIVE_PRESENCE > LATE > EARLY_LEAVE > NORMAL`。
+- `steps` 由 6 步增至 7 步（插入 L1B_PAIRING）。
+
+### 验证结果
+
+- 单元测试：18 个用例全部通过（旧 12 + 新 6 个 v0.4.0 回归）。
+- 红队对抗：10 组场景全部 BLOCKED（旧 7 场景无回归 + 新 3 场景封堵），突破 0。
+- 合法场景回归：早期弹性抵消、合法外勤、合法 12 小时加班、服务端批准的合法补卡均未被误伤。
+
+### 遗留说明
+
+- `pairing.js` 的速度上界取 250 m/s 作为粗粒度物理闸门；真实部署可结合交通方式声明细分阈值。
+- 补卡台账 `serverMakeup` 的可信性依赖服务端正确注入；引擎只负责「比对服务端台账」，不负责台账本身的签发与防篡改。
+
 ## [0.3.0] — 2026-12-15
 
  hardening release：封堵 Attacker v0.2.0 的全部 3 个穿透场景，**7/7 攻击被拦截，裁决 DEFENDER WINS**。所有修复均为泛化的规则加固，不针对单个攻击样本硬编码。

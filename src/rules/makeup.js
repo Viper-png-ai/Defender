@@ -1,10 +1,35 @@
 "use strict";
 
-function approvedRequestFor(requests, punchType) {
-  return requests.find(
-    (request) =>
-      request.punchType === punchType && request.approved === true
-  );
+/**
+ * v0.4.0：补卡的"已批准"与"本月已用次数"必须以服务端下发的可信数据为准。
+ * 修复 B-003：打卡方自报的 request.approved 与 context.makeupUsedThisMonth
+ * 都是自证字段，可被随意伪造，不能作为放行依据。
+ *
+ * 服务端可信来源：context.serverMakeup = {
+ *   usedThisMonth: <int>,                 // 服务端台账中的本月已用次数
+ *   approved: [ "IN", "OUT" ]             // 服务端已批准的端点列表
+ * }
+ * 没有任何服务端数据时 fail-closed：一律拒绝补卡。
+ */
+function trustedServerMakeup(input) {
+  const context = input.context || {};
+  const server = context.serverMakeup;
+  if (!server || typeof server !== "object") {
+    return null;
+  }
+  const usedThisMonth =
+    Number.isFinite(server.usedThisMonth) && server.usedThisMonth >= 0
+      ? server.usedThisMonth
+      : null;
+  const approved = Array.isArray(server.approved) ? server.approved : [];
+  if (usedThisMonth === null) {
+    return null;
+  }
+  return { usedThisMonth, approved };
+}
+
+function approvedByServer(trusted, punchType) {
+  return Boolean(trusted && trusted.approved.includes(punchType));
 }
 
 function evaluateMakeup(input, state) {
@@ -36,20 +61,21 @@ function evaluateMakeup(input, state) {
   }
 
   const policy = input.policy.makeup;
-  const context = input.context || {};
-  const usedThisMonth =
-    context.makeupUsedThisMonth === undefined
-      ? policy.usedThisMonth || 0
-      : context.makeupUsedThisMonth;
-  const inRequest = missing.in
-    ? approvedRequestFor(input.makeupRequests, "IN")
+  const trusted = trustedServerMakeup(input);
+  // v0.4.0：不再采信打卡方自报的次数与批准标记，只用服务端台账。
+  const usedThisMonth = trusted ? trusted.usedThisMonth : 0;
+  const inRequest = missing.in && approvedByServer(trusted, "IN")
+    ? { reason: "服务端已批准补签 IN" }
     : null;
-  const outRequest = missing.out
-    ? approvedRequestFor(input.makeupRequests, "OUT")
+  const outRequest = missing.out && approvedByServer(trusted, "OUT")
+    ? { reason: "服务端已批准补签 OUT" }
     : null;
   let reason = "";
 
-  if (usedThisMonth >= policy.maxPerMonth) {
+  if (!trusted) {
+    // fail-closed：缺少服务端可信台账时一律拒绝，杜绝自证放行。
+    reason = "UNTRUSTED_MAKEUP_CONTEXT";
+  } else if (usedThisMonth >= policy.maxPerMonth) {
     reason = "MONTHLY_LIMIT_REACHED";
   } else if (policy.forbidFullDayMissing && missing.in && missing.out) {
     reason = "FULL_DAY_MISSING";

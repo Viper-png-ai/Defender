@@ -1,6 +1,6 @@
-# 考勤规则引擎 v0.3.0
+# 考勤规则引擎 v0.4.0
 
-零第三方依赖、全同步的六层考勤规则引擎。v0.3.0 为加固版本，已封堵红队全部穿透场景（**7/7 拦截，DEFENDER WINS**）。
+零第三方依赖、全同步的考勤规则引擎。v0.4.0 为加固版本，已封堵红队全部穿透场景（**10/10 拦截，DEFENDER WINS**）。
 
 ```js
 const { evaluateShift } = require("./src/engine");
@@ -13,13 +13,13 @@ const result = evaluateShift(input);
 node cli.js input.json
 ```
 
-## 六层规则
+## 规则层
 
 ### L1 地点范围
 
-根据 Haversine 球面距离检查打卡坐标。没有 `points` 时使用 `policy.geofence.center` 和 `radiusMeters`；存在非空 `points` 时，取距离最近的考勤点，并使用该点自己的 `radiusMeters`。超出半径的打卡进入 `outOfRangePunches`，不参与后续计算。
+根据 Haversine 球面距离检查打卡坐标。没有 `points` 时使用 `policy.geofence.center` 和 `radiusMeters`；存在非空 `points` 时，取距离最近的考勤点，并使用该点自己的 `radiusMeters`。超出半径的打卡进入 `outOfRangePunches`，不参与后续计算。每个有效打卡会记录其归属的 `matchedPointId` 与点坐标，供 L1B 使用。
 
-`mode: "FIELD"` 的外勤卡默认不豁免坐标校验。**v0.3.0 起**，只有同时满足以下条件才豁免：
+`mode: "FIELD"` 的外勤卡默认不豁免坐标校验。只有同时满足以下条件才豁免：
 
 - `policy.fieldWork.allowFieldPunch === true`
 - `convertFieldToInternal !== true`
@@ -27,6 +27,15 @@ node cli.js input.json
 - 若 `requireTicket === true`，`fieldWorkEvidence.ticketId` 还须命中 `policy.fieldWork.trustedTickets`
 
 白名单由服务端下发，打卡方无法自行添加；证据未命中即 fail-closed，退回内勤坐标规则。
+
+### L1B 配对一致性（v0.4.0 新增）
+
+在 L1 之后、L2 之前运行，检查打卡序列的物理合理性：
+
+- **同点配对**：同一 IN→OUT 配对的两端必须归属同一考勤点（`FIELD` 视为通配）；分属不同点判 `CROSS_SITE_PAIR`。
+- **移动可行性**：相邻两次打卡的隐含移动速度不得超过 `MAX_TRAVEL_SPEED_MPS`（250 m/s，民航量级）；超过判 `IMPLAUSIBLE_TRAVEL`。
+
+任何异常都会置状态 `PAIRING_ANOMALY`，并在 `pairingAnomalies` 中给出明细。这封堵了「IN 在 P1、OUT 在 9.5km 外 P2，两点各自过围栏」的拼接攻击。
 
 ### L2 班次时间窗
 
@@ -38,22 +47,33 @@ node cli.js input.json
 
 ### L4 旷工判定
 
-迟到或早退超过 `absentAfterMinutes` 时判定为 `ABSENT`，并记录 `ABSENT_BY_PUNCTUALITY`。弹性规则已抵消的迟到或早退不触发旷工。
+迟到或早退超过 `absentAfterMinutes` 时判定为 `ABSENT`，并记录 `ABSENT_BY_PUNCTUALITY`。**v0.4.0 起**：本层基于原始迟到/早退分钟数判定，是硬规则，弹性抵消不再影响它（修复「晚到晚走把旷工洗白」）。
 
 ### L5 弹性规则
 
 - `earlyArriveEarlyLeave`：同时早到和早走，且两者分钟差不超过 60，视为 `EARLY_EARLY`，取消早退。
 - `lateArriveLateLeave` / `lateLeaveLateArrive`：在 `compensateLate` 开启时，晚到不超过晚走分钟数，视为 `LATE_LATE`，取消迟到。
 
-弹性规则只比较时刻关系，不使用在岗时长做额外判断。
+弹性只比较时刻关系。**v0.4.0 起**：达到旷工阈值的迟到/早退不进入弹性抵消。
 
 ### L6 缺卡与补卡
 
-缺少有效 `IN` 或 `OUT` 时设置对应 `missing`。补卡必须同时满足月度次数、全天缺卡、严重迟到/早退和已批准对应申请等条件。
+缺少有效 `IN` 或 `OUT` 时设置对应 `missing`。补卡生成的时间记入 `makeupForgedMinutes` 和名义在岗 `presenceMinutes`，但**不参与实证在岗达标判定**（`verifiedPresenceMinutes`）。因此「来一次就补签退凑满勤」会被判 `INSUFFICIENT_PRESENCE`，需人工复核。
 
-**v0.3.0 起**：补卡只用于消除 `missing` 状态；补卡生成的时间记入 `makeupForgedMinutes` 和名义在岗 `presenceMinutes`，但**不参与实证在岗达标判定**（`verifiedPresenceMinutes`）。因此「来一次就补签退凑满勤」会被判 `INSUFFICIENT_PRESENCE`，需人工复核。
+**v0.4.0 起**：补卡的次数与批准必须来自服务端可信台账 `context.serverMakeup`：
 
-## 在岗时长与闸门（v0.3.0）
+```js
+context: {
+  serverMakeup: {
+    usedThisMonth: 1,          // 服务端台账本月已用次数
+    approved: ["OUT"]          // 服务端已批准的端点
+  }
+}
+```
+
+打卡方自报的 `request.approved` 和 `context.makeupUsedThisMonth` 一律不采信。缺少 `serverMakeup` 时 fail-closed，reason = `UNTRUSTED_MAKEUP_CONTEXT`。
+
+## 在岗时长与闸门
 
 - `verifiedPresenceMinutes`：**实证在岗**，只统计真实打卡的 IN/OUT 配对，是唯一参与达标判定的数据。
 - `presenceMinutes`：名义在岗，含补卡端点，仅供审计展示。
@@ -67,16 +87,16 @@ node cli.js input.json
 
 ## 判定顺序与状态
 
-1. L1 地点过滤 → 2. L2 签到时间窗 → 3. L3 迟到早退 → 4. L5 弹性抵消 → 5. L4 旷工 → 6. L6 缺卡补卡 → 7. 实证在岗双向闸门 → 8. 汇总状态。
+1. L1 地点过滤 → 2. **L1B 配对一致性** → 3. L2 签到时间窗 → 4. L3 迟到早退 → 5. L5 弹性抵消 → 6. L4 旷工 → 7. L6 缺卡补卡 → 8. 实证在岗双向闸门 → 9. 汇总状态。
 
 状态优先级：
-`ABSENT > OUT_OF_RANGE > MISSING_PUNCH > INSUFFICIENT_PRESENCE > EXCESSIVE_PRESENCE > LATE > EARLY_LEAVE > NORMAL`。
+`ABSENT > OUT_OF_RANGE > PAIRING_ANOMALY > MISSING_PUNCH > INSUFFICIENT_PRESENCE > EXCESSIVE_PRESENCE > LATE > EARLY_LEAVE > NORMAL`。
 
-每次调用产生六条 `steps` 审计轨迹。
+每次调用产生七条 `steps` 审计轨迹（含 L1B_PAIRING）。新增输出字段 `pairingAnomalies`。
 
 ## 对抗测试
 
-配套红队仓库 [Attacker](https://github.com/Viper-png-ai/Attacker) 提供可执行的打卡攻击序列。v0.3.0 成绩：7 组场景全部 BLOCKED，突破 0。运行方式见 Attacker 仓库 README。
+配套红队仓库 [Attacker](https://github.com/Viper-png-ai/Attacker) 提供可执行的打卡攻击序列。v0.4.0 成绩：10 组场景全部 BLOCKED，突破 0。运行方式见 Attacker 仓库 README。
 
 ## 测试
 
@@ -84,4 +104,4 @@ node cli.js input.json
 node test/basic.test.js
 ```
 
-12 个用例全部通过（含 5 个 v0.3.0 加固回归）。
+18 个用例全部通过（含 6 个 v0.4.0 加固回归）。

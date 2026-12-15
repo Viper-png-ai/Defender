@@ -62,7 +62,7 @@ test("正常出勤", () => {
   assert.equal(r.presenceMinutes, 550);
   assert.equal(r.effectiveWorkMinutes, 490);
   assert.deepEqual(r.missing, { in: false, out: false });
-  assert.equal(r.steps.length, 6);
+  assert.equal(r.steps.length, 7);
 });
 
 test("迟到", () => {
@@ -143,10 +143,10 @@ test("空壳外勤证据：未命中白名单时退回坐标校验", () => {
   assert.equal(r.outOfRangePunches.length, 2);
 });
 
-test("补卡时长不参与实证在岗达标", () => {
+test("补卡时长不参与实证在岗达标（服务端批准场景）", () => {
   const input = makeInput();
   input.punches = [{ type: "IN", time: "2026-12-01T08:58:00+08:00", lat: 31.2304, lng: 121.4737, mode: "INTERNAL" }];
-  input.makeupRequests = [{ id: "M1", punchType: "OUT", reason: "忘记签退", approved: true }];
+  input.context = { serverMakeup: { usedThisMonth: 0, approved: ["OUT"] } };
   const r = evaluateShift(input);
   assert.equal(r.status, "INSUFFICIENT_PRESENCE");
   assert.equal(r.verifiedPresenceMinutes, 0);
@@ -166,6 +166,82 @@ test("在岗上限：超 24 小时判异常", () => {
   const r = evaluateShift(input);
   assert.equal(r.status, "EXCESSIVE_PRESENCE");
   assert.ok(r.flags.includes("EXCESSIVE_PRESENCE"));
+});
+
+// ---- v0.4.0 加固回归 ----
+
+test("B-001 修复：严重迟到被晚到晚走弹性洗白仍判旷工", () => {
+  const input = withPunches("10:10", "19:10"); // 迟到70分>旷工阈值60，晚走70分
+  input.policy.shiftWindow.latestCheckIn = "13:00";
+  const r = evaluateShift(input);
+  assert.equal(r.status, "ABSENT");
+  assert.equal(r.isAbsent, true);
+  assert.equal(r.flexApplied.type, "NONE", "弹性不得介入旷工阈值");
+});
+
+test("B-002 修复：跨考勤点配对判为配对异常", () => {
+  const input = makeInput();
+  input.policy.geofence.points = [
+    { id: "P1", lat: 31.2304, lng: 121.4737, radiusMeters: 200 },
+    { id: "P2", lat: 31.2304, lng: 121.5737, radiusMeters: 200 }
+  ];
+  input.punches = [
+    { type: "IN", time: "2026-12-01T08:55:00+08:00", lat: 31.2304, lng: 121.4737, mode: "INTERNAL" },
+    { type: "OUT", time: "2026-12-01T18:05:00+08:00", lat: 31.2304, lng: 121.5737, mode: "INTERNAL" }
+  ];
+  const r = evaluateShift(input);
+  assert.equal(r.status, "PAIRING_ANOMALY");
+  assert.ok(r.flags.includes("CROSS_SITE_PAIR"));
+});
+
+test("B-002 修复：短时间跨远距离触发移动速度异常", () => {
+  const input = makeInput();
+  input.policy.geofence.points = [
+    { id: "P1", lat: 31.2304, lng: 121.4737, radiusMeters: 200 },
+    { id: "P2", lat: 31.2304, lng: 121.5737, radiusMeters: 200 }
+  ];
+  input.punches = [
+    { type: "IN", time: "2026-12-01T08:55:00+08:00", lat: 31.2304, lng: 121.4737, mode: "INTERNAL" },
+    { type: "OUT", time: "2026-12-01T08:55:30+08:00", lat: 31.2304, lng: 121.5737, mode: "INTERNAL" }
+  ];
+  const r = evaluateShift(input);
+  assert.ok(r.flags.includes("IMPLAUSIBLE_TRAVEL"));
+  assert.ok(r.pairingAnomalies.some((a) => a.type === "IMPLAUSIBLE_TRAVEL"));
+});
+
+test("B-003 修复：打卡方自报批准被拒（fail-closed）", () => {
+  const input = makeInput();
+  input.punches = [{ type: "IN", time: "2026-12-01T08:58:00+08:00", lat: 31.2304, lng: 121.4737, mode: "INTERNAL" }];
+  input.makeupRequests = [{ id: "M1", punchType: "OUT", reason: "忘签退", approved: true }];
+  input.context = { makeupUsedThisMonth: 0 }; // 仅自报，无服务端台账
+  const r = evaluateShift(input);
+  assert.equal(r.makeup.applied, false);
+  assert.equal(r.makeup.reason, "UNTRUSTED_MAKEUP_CONTEXT");
+});
+
+test("B-003 修复：服务端批准且次数未超可正常补卡（不误伤）", () => {
+  const input = makeInput();
+  input.punches = [
+    { type: "IN", time: "2026-12-01T08:55:00+08:00", lat: 31.2304, lng: 121.4737, mode: "INTERNAL" },
+    { type: "OUT", time: "2026-12-01T18:05:00+08:00", lat: 31.2304, lng: 121.4737, mode: "INTERNAL" }
+  ];
+  // 抹掉 OUT 制造缺卡，服务端批准补 OUT
+  input.punches.pop();
+  input.context = { serverMakeup: { usedThisMonth: 1, approved: ["OUT"] } };
+  const r = evaluateShift(input);
+  assert.equal(r.makeup.applied, true, "服务端批准的补卡应被应用");
+  assert.equal(r.missing.out, false, "补卡消除缺卡状态");
+  // 补卡不产生实证在岗（v0.3.0 语义），仅有 IN 时仍不足，属正确行为
+  assert.equal(r.status, "INSUFFICIENT_PRESENCE");
+});
+
+test("B-003 修复：服务端台账次数超限拒绝补卡", () => {
+  const input = makeInput();
+  input.punches = [{ type: "IN", time: "2026-12-01T08:55:00+08:00", lat: 31.2304, lng: 121.4737, mode: "INTERNAL" }];
+  input.context = { serverMakeup: { usedThisMonth: 3, approved: ["OUT"] } };
+  const r = evaluateShift(input);
+  assert.equal(r.makeup.applied, false);
+  assert.equal(r.makeup.reason, "MONTHLY_LIMIT_REACHED");
 });
 
 for (const { name, callback } of tests) {

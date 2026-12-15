@@ -6,6 +6,7 @@ const { evaluatePunctuality, calculatePresence, calculatePairedPresence } = requ
 const { evaluateAbsence } = require("./rules/absence");
 const { evaluateFlex } = require("./rules/flex");
 const { evaluateMakeup } = require("./rules/makeup");
+const { evaluatePairing } = require("./rules/pairing");
 
 // v0.3.0：单自然日物理上限。一个班次不可能超过 24 小时，留 4 小时加班余量。
 const MAX_SHIFT_SPAN_MINUTES = 1440;
@@ -29,6 +30,7 @@ function evaluateShift(input) {
     outOfRangePunches: [],
     flexApplied: { type: "NONE", offsetMinutes: 0 },
     makeup: { allowed: false, applied: false, reason: "" },
+    pairingAnomalies: [],
     flags: [],
     steps: []
   };
@@ -36,6 +38,12 @@ function evaluateShift(input) {
   const geofence = evaluateGeofence(input);
   output.outOfRangePunches = geofence.outOfRangePunches;
   output.steps.push(geofence.step);
+
+  // v0.4.0：配对一致性校验（跨考勤点、超物理移动速度）
+  const pairing = evaluatePairing(input, geofence.validPunches);
+  output.pairingAnomalies = pairing.anomalies;
+  output.flags.push(...pairing.flags);
+  output.steps.push(pairing.step);
 
   const shiftWindow = evaluateShiftWindow(input, geofence.validPunches);
   output.steps.push(shiftWindow.step);
@@ -121,6 +129,7 @@ function evaluateShift(input) {
     isAbsent: output.isAbsent,
     noLocationValidPunch:
       input.punches.length > 0 && geofence.validPunches.length === 0,
+    pairingAnomaly: pairing.anomalies.length > 0,
     insufficient,
     excessive,
     missing: output.missing,
@@ -143,6 +152,9 @@ function determineStatus(state) {
   }
   if (state.noLocationValidPunch) {
     return "OUT_OF_RANGE";
+  }
+  if (state.pairingAnomaly) {
+    return "PAIRING_ANOMALY";
   }
   if (state.missing.in || state.missing.out) {
     return "MISSING_PUNCH";
