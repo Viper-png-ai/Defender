@@ -7,13 +7,18 @@ const { evaluateAbsence } = require("./rules/absence");
 const { evaluateFlex } = require("./rules/flex");
 const { evaluateMakeup } = require("./rules/makeup");
 
+// v0.3.0：单自然日物理上限。一个班次不可能超过 24 小时，留 4 小时加班余量。
+const MAX_SHIFT_SPAN_MINUTES = 1440;
+const OVERTIME_ALLOWANCE_MINUTES = 240;
+
 function evaluateShift(input) {
   const output = {
     workDate: input.workDate,
     status: "NORMAL",
     lateMinutes: 0,
     earlyLeaveMinutes: 0,
-    presenceMinutes: 0,
+    presenceMinutes: 0,        // 名义在岗（含补卡），仅供审计展示
+    verifiedPresenceMinutes: 0, // v0.3.0：实证在岗，仅真实打卡配对，参与达标判定
     effectiveWorkMinutes: 0,
     spanMinutes: 0,
     makeupForgedMinutes: 0,
@@ -38,8 +43,6 @@ function evaluateShift(input) {
   const punctuality = evaluatePunctuality(input, shiftWindow.validPunches);
   output.lateMinutes = punctuality.lateMinutes;
   output.earlyLeaveMinutes = punctuality.earlyLeaveMinutes;
-  output.presenceMinutes = punctuality.presenceMinutes;
-  output.effectiveWorkMinutes = punctuality.effectiveWorkMinutes;
   output.isLate = punctuality.isLate;
   output.isEarlyLeave = punctuality.isEarlyLeave;
   output.missing = punctuality.missing;
@@ -54,7 +57,6 @@ function evaluateShift(input) {
 
   const absence = evaluateAbsence(input, punctuality, flex);
   output.isAbsent = absence.isAbsent;
-  output.status = absence.isAbsent ? "ABSENT" : "NORMAL";
   if (absence.flagAdded) {
     output.flags.push("ABSENT_BY_PUNCTUALITY");
   }
@@ -70,16 +72,19 @@ function evaluateShift(input) {
   output.makeup = makeup.makeup;
   output.steps.push(makeup.step);
 
-  // v0.2.0：在岗时长改为打卡配对累加，首末跨度只保留为审计字段 spanMinutes
-  const baseEvents = shiftWindow.validPunches.map((p) => ({
+  // ---- v0.3.0：实证在岗 vs 名义在岗分离 ----
+  // 真实打卡（不含补卡端点）的配对时长 = 唯一可用于在岗达标的实证数据
+  const realEvents = shiftWindow.validPunches.map((p) => ({
     type: p.type,
     time: p.time
   }));
-  const pairedBase = calculatePairedPresence(baseEvents).pairedMinutes;
+  const verifiedMinutes = calculatePairedPresence(realEvents).pairedMinutes;
 
-  let pairedMinutes = pairedBase;
+  // 补卡端点只进入「名义在岗」，其贡献单独记入 makeupForgedMinutes 供审计，
+  // 绝不参与任何达标判定（修复 A-003：用不可信数据验证不可信数据）。
+  let nominalMinutes = verifiedMinutes;
   if (makeup.makeup.applied) {
-    const events = baseEvents.slice();
+    const events = realEvents.slice();
     if (makeup.effectiveIn !== punctuality.effectiveIn) {
       events.push({ type: "IN", time: makeup.effectiveIn, source: "MAKEUP" });
     }
@@ -87,26 +92,29 @@ function evaluateShift(input) {
       events.push({ type: "OUT", time: makeup.effectiveOut, source: "MAKEUP" });
     }
     const pairedAfter = calculatePairedPresence(events).pairedMinutes;
-    // 仅记录：补卡端点贡献了多少分钟，供审计；不改变判定
-    output.makeupForgedMinutes = Math.max(0, Math.round(pairedAfter - pairedBase));
-    pairedMinutes = pairedAfter;
+    output.makeupForgedMinutes = Math.max(0, Math.round(pairedAfter - verifiedMinutes));
+    nominalMinutes = pairedAfter;
   }
 
-  output.spanMinutes = Math.round(output.presenceMinutes);
-  output.presenceMinutes = Math.round(pairedMinutes);
+  output.spanMinutes = Math.round(punctuality.presenceMinutes);
+  output.verifiedPresenceMinutes = Math.round(verifiedMinutes);
+  output.presenceMinutes = Math.round(nominalMinutes);
   output.effectiveWorkMinutes = Math.max(
     0,
-    output.presenceMinutes - input.shift.breakMinutes
+    output.verifiedPresenceMinutes - input.shift.breakMinutes
   );
 
-  // v0.2.0 在岗闸门：配对在岗不足应有时长一半，直接判异常
-  const requiredPresence =
-    (shiftDurationMinutes(input.shift.start, input.shift.end) -
-      input.shift.breakMinutes) *
-    0.5;
-  const insufficient = output.presenceMinutes < requiredPresence;
+  // ---- v0.3.0：在岗闸门双向化 ----
+  const shiftDuration = shiftDurationMinutes(input.shift.start, input.shift.end);
+  const requiredPresence = Math.max(0, shiftDuration - input.shift.breakMinutes) * 0.5;
+  const maxPresence = Math.min(MAX_SHIFT_SPAN_MINUTES, shiftDuration + OVERTIME_ALLOWANCE_MINUTES);
+  const insufficient = output.verifiedPresenceMinutes < requiredPresence;
+  const excessive = output.verifiedPresenceMinutes > maxPresence;
   if (insufficient) {
     output.flags.push("INSUFFICIENT_PRESENCE");
+  }
+  if (excessive) {
+    output.flags.push("EXCESSIVE_PRESENCE");
   }
 
   output.status = determineStatus({
@@ -114,6 +122,7 @@ function evaluateShift(input) {
     noLocationValidPunch:
       input.punches.length > 0 && geofence.validPunches.length === 0,
     insufficient,
+    excessive,
     missing: output.missing,
     isLate: output.isLate,
     isEarlyLeave: output.isEarlyLeave
@@ -141,6 +150,9 @@ function determineStatus(state) {
   if (state.insufficient) {
     return "INSUFFICIENT_PRESENCE";
   }
+  if (state.excessive) {
+    return "EXCESSIVE_PRESENCE";
+  }
   if (state.isLate) {
     return "LATE";
   }
@@ -150,4 +162,4 @@ function determineStatus(state) {
   return "NORMAL";
 }
 
-module.exports = { evaluateShift };
+module.exports = { evaluateShift, MAX_SHIFT_SPAN_MINUTES, OVERTIME_ALLOWANCE_MINUTES };

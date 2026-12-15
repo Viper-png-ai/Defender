@@ -110,7 +110,6 @@ function evaluatePunctuality(input, punches) {
   };
 }
 
-module.exports = { evaluatePunctuality, calculatePresence };
 function calculatePairedPresence(segments) {
   const ordered = [...(Array.isArray(segments) ? segments : [])]
     .map((segment, index) => ({
@@ -166,4 +165,5 @@ function toTimestamp(value) {
   }
   return typeof value === 'string' ? Date.parse(value) : Number.NaN;
 }
-module.exports.calculatePairedPresence = calculatePairedPresence;
+
+module.exports = { evaluatePunctuality, calculatePresence, calculatePairedPresence };

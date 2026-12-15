@@ -39,22 +39,54 @@ function nearestPoint(points, lat, lng, fallbackRadius) {
   return nearest;
 }
 
-function isFieldPunchExempt(policy, punch) {
+/**
+ * v0.3.0：外勤证据必须与服务端下发的主数据对账，而不是采信打卡方自填的字符串。
+ *
+ * 白名单（trustedCustomers / trustedTickets）由服务端配置在 policy 中，打卡方无法自行
+ * 添加，因此可用来区分「真实外勤」与「随便填个 customerId 就想绕过围栏」。
+ * 校验全部失败时 fail-closed：退回内勤坐标规则，绝不因为声明了外勤就跳过位置校验。
+ */
+function hasTrustedValue(evidence, field, whitelist) {
+  if (!Array.isArray(whitelist)) {
+    return false;
+  }
+  const value = evidence && evidence[field];
+  if (typeof value !== "string" || value.trim() === "") {
+    return false;
+  }
+  return whitelist.some((trusted) => trusted === value.trim());
+}
+
+function fieldEvidenceVerified(policy, punch) {
   const fieldWork = policy.fieldWork || {};
   const evidence = punch.fieldWorkEvidence;
-  const hasCustomer = Boolean(
-    evidence &&
-      typeof evidence === "object" &&
-      typeof evidence.customerId === "string" &&
-      evidence.customerId.trim() !== ""
-  );
 
-  // v0.2.0：外勤豁免必须携带客户证据，否则退回内勤坐标校验
+  if (!evidence || typeof evidence !== "object") {
+    return false;
+  }
+
+  // 客户主数据对账：customerId 必须命中服务端客户白名单
+  if (!hasTrustedValue(evidence, "customerId", fieldWork.trustedCustomers)) {
+    return false;
+  }
+
+  // 工单对账：策略要求工单时，ticketId 也必须命中服务端工单白名单
+  if (fieldWork.requireTicket === true) {
+    if (!hasTrustedValue(evidence, "ticketId", fieldWork.trustedTickets)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function isFieldPunchExempt(policy, punch) {
+  const fieldWork = policy.fieldWork || {};
   return (
     punch.mode === "FIELD" &&
     fieldWork.allowFieldPunch === true &&
     fieldWork.convertFieldToInternal !== true &&
-    hasCustomer
+    fieldEvidenceVerified(policy, punch)
   );
 }
 
