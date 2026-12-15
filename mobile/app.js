@@ -5,6 +5,13 @@
   var deviceId = localStorage.getItem("checkin-device") || ("D-" + Math.random().toString(36).slice(2, 10));
   localStorage.setItem("checkin-device", deviceId);
 
+  // 单端口沙箱用 sharecode 鉴权：页面内所有 API 请求都必须原样带上它。
+  function api(path) {
+    var share = new URLSearchParams(location.search).get("sharecode");
+    if (!share) return path;
+    return path + (path.indexOf("?") >= 0 ? "&" : "?") + "sharecode=" + encodeURIComponent(share);
+  }
+
   var lat = null, lng = null, accuracy = null;
   var session = { punches: [] };
   var target = { lat: 31.082371, lng: 121.519783, radius_m: 400 };
@@ -68,7 +75,7 @@
 
   // 探针只探测距离：后端 /api/state 返回中心点，前端用 Haversine 本地估算用于提示。
   function loadState() {
-    fetch("/api/state?device_id=" + encodeURIComponent(deviceId))
+    fetch(api("/api/state?device_id=" + encodeURIComponent(deviceId)))
       .then(function (r) { return r.json(); })
       .then(function (s) {
         session = s;
@@ -158,7 +165,7 @@
       return;
     }
     var kind = (session.punches || []).filter(function (p) { return p.kind === "IN"; }).length === 0 ? "IN" : "OUT";
-    fetch("/api/checkin", {
+    fetch(api("/api/checkin"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -185,7 +192,7 @@
 
   $("punchBtn").addEventListener("click", punch);
   $("refresh").addEventListener("click", function () {
-    fetch("/api/reset", {
+    fetch(api("/api/reset"), {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ device_id: deviceId })
     }).then(function () {
