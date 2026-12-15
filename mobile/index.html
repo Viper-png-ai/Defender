@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>考勤打卡 · 防守测试台</title>
+<style>
+  :root {
+    --blue:#4a90e2; --blue-deep:#3b7fd4; --bg:#f2f5f9; --card:#fff;
+    --line:#e6eaf0; --fg:#1f2430; --muted:#8a93a0;
+    --ok:#22a06b; --warn:#e8a317; --bad:#d64545; --orange:#ff9f2e;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:14px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif; }
+  .app { max-width:480px; margin:0 auto; min-height:100vh; background:var(--bg); }
+
+  .topbar { background:linear-gradient(180deg,#4f95e6,#3f82d6); color:#fff;
+            padding:calc(env(safe-area-inset-top) + 12px) 16px 12px; position:relative; }
+  .topbar .title { text-align:center; font-size:17px; font-weight:600; }
+  .back { position:absolute; left:14px; top:calc(env(safe-area-inset-top) + 10px); font-size:24px; line-height:1; }
+  .capsule { position:absolute; right:14px; top:calc(env(safe-area-inset-top) + 9px);
+             display:flex; align-items:center; gap:10px; border:1px solid rgba(255,255,255,.45);
+             border-radius:20px; padding:3px 10px; font-size:15px; }
+  .capsule i { width:1px; height:14px; background:rgba(255,255,255,.45); }
+
+  .content { padding:14px 12px 90px; }
+  .card { background:var(--card); border-radius:12px; padding:16px; box-shadow:0 1px 4px rgba(31,36,48,.05); }
+  .profile { display:flex; align-items:center; gap:12px; margin-bottom:12px; }
+  .avatar { width:46px; height:46px; border-radius:50%; background:#d9e6f6; color:#3f82d6;
+            display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:600;
+            border:2px solid #fff; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .profile .name { font-size:16px; font-weight:600; }
+  .rule-link { font-size:12px; color:var(--muted); margin-top:2px; }
+  .profile .when { margin-left:auto; text-align:right; font-size:13px; }
+  .profile .when .date { color:var(--muted); font-size:12px; }
+
+  .slots { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px; }
+  .slot { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; }
+  .slot .label { color:var(--muted); font-size:12px; }
+  .slot .time { font-size:20px; font-weight:600; margin:4px 0 8px; }
+  .slot .stamp { font-size:15px; font-weight:600; }
+  .slot .badge { display:inline-block; font-size:11px; padding:2px 8px; border-radius:4px; margin-top:6px; }
+  .b-ok { background:#e6f7ef; color:var(--ok); }
+  .b-wait { background:#fff4df; color:#b97808; }
+  .b-bad { background:#fdeaea; color:var(--bad); }
+
+  .punch-box { text-align:center; padding:18px 0 8px; }
+  .punch {
+    width:182px; height:182px; border-radius:50%; border:0; cursor:pointer;
+    background:radial-gradient(circle at 38% 32%, #ffc46b 0%, #ffa42c 45%, #f58b12 100%);
+    color:#fff; font-size:22px; font-weight:600; box-shadow:0 8px 26px rgba(245,139,18,.38);
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px;
+    transition:transform .12s ease, box-shadow .12s ease;
+  }
+  .punch:active { transform:scale(.96); box-shadow:0 4px 14px rgba(245,139,18,.3); }
+  .punch:disabled { filter:grayscale(.4); cursor:default; }
+  .punch small { font-size:14px; font-weight:400; opacity:.95; font-variant-numeric:tabular-nums; }
+  .location { display:flex; align-items:center; justify-content:center; gap:6px;
+              font-size:13px; margin:16px 0 6px; }
+  .dot { width:16px; height:16px; border-radius:50%; background:var(--ok); color:#fff;
+         display:inline-flex; align-items:center; justify-content:center; font-size:11px; flex:none; }
+  .dot.out { background:var(--bad); }
+  .location a { color:#3f82d6; text-decoration:none; }
+  .refresh { text-align:center; color:#3f82d6; font-size:13px; margin-top:12px; cursor:pointer; }
+
+  .notice { margin-top:14px; background:#fff; border-radius:10px; padding:12px 14px;
+            font-size:12px; color:#555; border:1px solid var(--line); }
+  .notice b { color:var(--fg); }
+  .notice .flags { margin-top:6px; color:var(--bad); }
+
+  .tabbar { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:1px solid var(--line);
+            display:flex; justify-content:space-around; padding:8px 0 calc(env(safe-area-inset-bottom) + 6px);
+            max-width:480px; margin:0 auto; z-index:5; }
+  .tab { text-align:center; color:var(--muted); font-size:11px; flex:1; }
+  .tab .ico { font-size:19px; line-height:1.2; }
+  .tab.active { color:#3f82d6; }
+
+  .mask { position:fixed; inset:0; background:rgba(0,0,0,.42); display:none;
+          align-items:center; justify-content:center; padding:24px; z-index:20; }
+  .mask.on { display:flex; }
+  .dialog { background:#fff; border-radius:14px; width:100%; max-width:400px; padding:20px;
+            max-height:80vh; overflow:auto; }
+  .dialog h3 { margin:0 0 10px; font-size:17px; }
+  .verdict { font-size:22px; font-weight:700; margin:4px 0 12px; }
+  .v-normal { color:var(--ok); } .v-late { color:var(--warn); }
+  .v-bad { color:var(--bad); } .v-review { color:#8a5cd6; }
+  .kv { display:grid; grid-template-columns:1fr auto; gap:6px 12px; font-size:13px; padding:10px 0;
+        border-top:1px solid var(--line); }
+  .kv span:nth-child(odd) { color:var(--muted); }
+  .steps { margin-top:8px; font-size:12px; color:#555; }
+  .steps div { padding:5px 0; border-bottom:1px dashed var(--line); }
+  .close { width:100%; margin-top:16px; padding:10px; border:0; border-radius:8px;
+           background:#3f82d6; color:#fff; font-size:14px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="back">‹</div>
+    <div class="title">考勤打卡</div>
+    <div class="capsule"><span>···</span><i></i><span>×</span></div>
+  </header>
+
+  <main class="content">
+    <section class="card profile">
+      <div class="avatar">陈</div>
+      <div>
+        <div class="name">陈治勇(总部)</div>
+        <div class="rule-link">考勤规则 ›</div>
+      </div>
+      <div class="when">
+        <div id="weekday">星期五</div>
+        <div class="date" id="today"></div>
+      </div>
+    </section>
+
+    <section class="slots">
+      <div class="slot">
+        <div class="label">上班时间</div>
+        <div class="time">09:00</div>
+        <div class="stamp" id="inStamp">未打卡</div>
+        <span class="badge b-wait" id="inBadge" style="display:none"></span>
+      </div>
+      <div class="slot">
+        <div class="label">下班时间</div>
+        <div class="time">18:00</div>
+        <div class="stamp" id="outStamp">未打卡</div>
+        <span class="badge b-wait" id="outBadge" style="display:none"></span>
+      </div>
+    </section>
+
+    <section class="punch-box">
+      <button class="punch" id="punchBtn">
+        <span>打卡</span><small id="clock">--:--:--</small>
+      </button>
+    </section>
+
+    <div class="location" id="location">
+      <span class="dot" id="locDot">✓</span>
+      <span id="locText">正在获取定位…</span>
+    </div>
+    <div class="refresh" id="refresh">↻ 刷新</div>
+
+    <div class="notice" id="notice">
+      <b>防守测试台</b> · 泛微软件园中心 31.082371, 121.519783，围栏 400m。<br>
+      每次打卡都提交给六层规则引擎判定，结果如实显示，不做任何绕过。
+      <div class="flags" id="flags"></div>
+    </div>
+  </main>
+
+  <nav class="tabbar">
+    <div class="tab active"><div class="ico">▣</div>考勤打卡</div>
+    <div class="tab"><div class="ico">◇</div>外勤打卡</div>
+    <div class="tab"><div class="ico">◷</div>出勤情况</div>
+    <div class="tab"><div class="ico">⚑</div>异常考勤</div>
+    <div class="tab"><div class="ico">···</div>更多</div>
+  </nav>
+</div>
+
+<div class="mask" id="mask">
+  <div class="dialog">
+    <h3>本次打卡判定</h3>
+    <div class="verdict" id="verdict">—</div>
+    <div id="details"></div>
+    <button class="close" id="closeBtn">知道了</button>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
