@@ -102,7 +102,22 @@ function evaluateGeofence(input) {
 
   for (const punch of input.punches) {
     if (isFieldPunchExempt(policy, punch)) {
-      validPunches.push({ ...punch, matchedPointId: "FIELD" });
+      // v0.6.0：外勤豁免的是"围栏距离校验"，不是"配对归属"。
+      // 仍需按真实坐标记录最近考勤点，供 L1B 判定同点配对；
+      // 否则攻击者可用两张跨点 FIELD 卡（都命中白名单）拼出满勤。
+      let fieldSite = null;
+      if (points.length > 0) {
+        const nearest = nearestPoint(points, punch.lat, punch.lng, geofence.radiusMeters);
+        fieldSite = {
+          sitePointId: nearest.pointId,
+          matchedPointCoord: { lat: nearest.pointLat, lng: nearest.pointLng }
+        };
+      }
+      validPunches.push({
+        ...punch,
+        matchedPointId: "FIELD",
+        ...(fieldSite || {})
+      });
       continue;
     }
 
@@ -141,6 +156,7 @@ function evaluateGeofence(input) {
       validPunches.push({
         ...punch,
         matchedPointId,
+        sitePointId: matchedPointId,
         matchedPointCoord,
         distanceMeters
       });

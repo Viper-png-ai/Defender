@@ -244,6 +244,47 @@ test("B-003 修复：服务端台账次数超限拒绝补卡", () => {
   assert.equal(r.makeup.reason, "MONTHLY_LIMIT_REACHED");
 });
 
+// ---- v0.6.0 加固回归 ----
+
+test("C-001 修复：两张跨点 FIELD 卡（命中白名单）判配对异常", () => {
+  const input = makeInput();
+  input.policy.fieldWork = {
+    allowFieldPunch: true,
+    convertFieldToInternal: false,
+    requireTicket: true,
+    trustedCustomers: ["CUST-KNOWN"],
+    trustedTickets: ["TICKET-KNOWN"]
+  };
+  const ev = { customerId: "CUST-KNOWN", ticketId: "TICKET-KNOWN" };
+  input.punches = [
+    { type: "IN", time: "2026-12-01T08:55:00+08:00", lat: 31.2304, lng: 121.4737, mode: "FIELD", fieldWorkEvidence: ev },
+    { type: "OUT", time: "2026-12-01T18:05:00+08:00", lat: 31.2304, lng: 121.5737, mode: "FIELD", fieldWorkEvidence: ev }
+  ];
+  const r = evaluateShift(input);
+  assert.equal(r.status, "PAIRING_ANOMALY");
+  assert.equal(r.outOfRangePunches.length, 0, "两张卡都命中白名单，围栏仍豁免");
+  // 多考勤点配置下判 CROSS_SITE_PAIR；单点配置下由坐标距离兜底判 FIELD_SITE_MISMATCH。
+  assert.ok(r.pairingAnomalies.length > 0, "必须产生配对异常明细");
+  assert.ok(r.flags.includes("CROSS_SITE_PAIR"));
+});
+
+test("v0.6.0 不误伤：同坐标同归属点的合法外勤仍 NORMAL", () => {
+  const input = makeInput();
+  input.policy.fieldWork = {
+    allowFieldPunch: true,
+    convertFieldToInternal: false,
+    trustedCustomers: ["C-0001"]
+  };
+  const ev = { customerId: "C-0001" };
+  input.punches = [
+    { type: "IN", time: "2026-12-01T08:58:00+08:00", lat: 31.2304, lng: 121.5737, mode: "FIELD", fieldWorkEvidence: ev },
+    { type: "OUT", time: "2026-12-01T18:02:00+08:00", lat: 31.2304, lng: 121.5737, mode: "FIELD", fieldWorkEvidence: ev }
+  ];
+  const r = evaluateShift(input);
+  assert.equal(r.status, "NORMAL");
+  assert.equal(r.pairingAnomalies.length, 0);
+});
+
 for (const { name, callback } of tests) {
   callback();
   process.stdout.write(`PASS ${name}\n`);
