@@ -1,6 +1,6 @@
-# 考勤规则引擎 v0.5.0
+# 考勤规则引擎 v0.6.0
 
-零第三方依赖、全同步的考勤规则引擎。v0.4.0 为加固版本，已封堵红队全部穿透场景（**10/10 拦截，DEFENDER WINS**）。
+零第三方依赖、全同步的考勤规则引擎。v0.6.0 为加固版本，新增封堵外勤跨点配对缺口（C-001）；连同 v0.4.0 已封堵红队全部穿透场景（**11/11 拦截，DEFENDER WINS**）。
 
 ```js
 const { evaluateShift } = require("./src/engine");
@@ -96,7 +96,7 @@ context: {
 
 ## 对抗测试
 
-配套红队仓库 [Attacker](https://github.com/Viper-png-ai/Attacker) 提供可执行的打卡攻击序列。v0.4.0 成绩：10 组场景全部 BLOCKED，突破 0。运行方式见 Attacker 仓库 README。
+配套红队仓库 [Attacker](https://github.com/Viper-png-ai/Attacker) 提供可执行的打卡攻击序列。v0.6.0 成绩：11 组场景全部 BLOCKED，突破 0（新增 C-001 外勤跨点配对缺口，已被 FIELD 真实归属点 + 配对坐标距离校验封堵）。运行方式见 Attacker 仓库 README。
 
 ## 手机端演示台（mobile/）
 
@@ -119,4 +119,4 @@ node test/basic.test.js
 node test/mobile.test.js
 ```
 
-18 + 5 个用例全部通过（含 6 个 v0.4.0 加固回归）。
+20 + 5 个用例全部通过（含 8 个 v0.4.0/v0.6.0 加固回归）。

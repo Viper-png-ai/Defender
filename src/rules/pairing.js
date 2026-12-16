@@ -8,6 +8,11 @@ const { haversineMeters } = require("./geofence");
 const MAX_TRAVEL_SPEED_MPS = 250;
 const MIN_GAP_SECONDS = 1;
 
+// v0.6.0：同一班次的 IN/OUT 两端，真实坐标间距不得超过一个考勤现场的合理范围。
+// 外勤卡（FIELD）豁免的是围栏距离校验，不代表可以跨现场配对。
+// 取 1000m 作为"同一现场"的物理上界：同一客户现场的签到/签退不会相距超过 1km。
+const MAX_PAIR_SITE_DISTANCE_METERS = 1000;
+
 function parseInstant(value) {
   if (typeof value === "number") {
     return value;
@@ -49,17 +54,41 @@ function evaluatePairing(input, validPunches) {
       continue;
     }
     if (p.type === "OUT" && open) {
-      const inId = open.punch.matchedPointId;
-      const outId = p.matchedPointId;
-      const bothConcrete = inId !== "FIELD" && outId !== "FIELD";
-      const differentSite = bothConcrete && inId !== outId && inId !== null && outId !== null;
+      // v0.6.0：用真实坐标归属点（sitePointId）比较，而不是 matchedPointId。
+      // v0.4.0 把 FIELD 卡记为 matchedPointId="FIELD" 并视为通配，导致两张
+      // 命中白名单、但分处不同考勤点的 FIELD 卡可以拼出满勤（C-001）。
+      // 外勤豁免的只是围栏距离，不再豁免配对归属一致性。
+      const inSite = open.punch.sitePointId !== undefined
+        ? open.punch.sitePointId
+        : open.punch.matchedPointId;
+      const outSite = p.sitePointId !== undefined
+        ? p.sitePointId
+        : p.matchedPointId;
+      const differentSite =
+        inSite !== outSite && inSite !== null && outSite !== null;
       if (differentSite) {
         flags.push("CROSS_SITE_PAIR");
         anomalies.push({
           type: "CROSS_SITE_PAIR",
-          inPointId: inId,
-          outPointId: outId,
-          note: `配对两端分属不同考勤点 ${inId} / ${outId}`
+          inPointId: inSite,
+          outPointId: outSite,
+          note: `配对两端分属不同考勤点 ${inSite} / ${outSite}`
+        });
+      }
+
+      // 兜底：即便归属点 ID 相同（例如只配了一个考勤点，所有卡都归到它），
+      // 配对两端的真实坐标也不能相距超过一个现场的合理范围。
+      // 这封堵「单点配置下两张跨现场 FIELD 卡」——INTERVAL 很长时速度校验也抓不到。
+      const inPunch = open.punch;
+      const pairDistance = haversineMeters(
+        inPunch.lat, inPunch.lng, p.lat, p.lng
+      );
+      if (pairDistance > MAX_PAIR_SITE_DISTANCE_METERS) {
+        flags.push("CROSS_SITE_PAIR");
+        anomalies.push({
+          type: "FIELD_SITE_MISMATCH",
+          distanceMeters: Math.round(pairDistance),
+          note: `配对两端真实坐标相距 ${Math.round(pairDistance)}m，超过单现场 ${MAX_PAIR_SITE_DISTANCE_METERS}m 上界`
         });
       }
       open = null;

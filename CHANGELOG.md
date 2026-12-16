@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.6.0] — 2026-12-16
+
+封堵外勤（FIELD）卡跨点配对缺口（C-001）：掌握服务端白名单客户/工单 ID 的攻击者，可在两个相距很远的考勤点各打一张 FIELD 卡，围栏豁免让两张都有效、FIELD 通配让配对不报警，凭空拼出满勤。本版明确「FIELD 豁免的只是围栏距离校验，不等于豁免配对一致性」。
+
+### 加固内容
+
+- `src/rules/geofence.js`：FIELD 豁免卡也按真实坐标计算最近归属点，写入 `sitePointId` / `matchedPointCoord`；`matchedPointId: "FIELD"` 仅保留为豁免来源标记。
+- `src/rules/pairing.js`：同点配对校验对 FIELD 卡使用真实归属点 `sitePointId`；新增常量 `MAX_PAIR_SITE_DISTANCE_METERS = 1000`，配对两端真实坐标距离超限判 `FIELD_SITE_MISMATCH`，兜住单点配置下的远距 FIELD 卡。异常 flag 含 `CROSS_SITE_PAIR`。
+- `test/basic.test.js`：新增 C-001 加固回归用例与「同坐标同归属点的合法外勤不误伤」用例。
+- `test/mobile.test.js`：固定日期改为动态当天，消除用例随时间漂移的问题。
+
+### 验证结果
+
+- 引擎 20 例 + 手机端 5 例全部通过。
+- C-001 复现从 `NORMAL`（穿透）变为 `PAIRING_ANOMALY`（封堵），合法外勤仍 `NORMAL`。
+- 红队 11 个场景全部 BLOCKED。
+
 ## [0.5.0] — 2026-12-15
 
 新增手机端演示台，按企业微信「考勤打卡」版式实现，打卡走真实规则引擎并如实显示判定。规则引擎本身未改动，v0.4.0 的全部加固仍然有效。
